@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Граф взаимодействия компаний — стенд</title>
+  <!-- vis-network с CDN (UMD-сборка, без сборщика) -->
+  <script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/vis-network@9.1.9/styles/vis-network.min.css">
+  <!-- фирменный шрифт ФинИнфо -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Inter+Tight:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <script src="../src/graph.js"></script>
+  <script src="./sample.js"></script>
+  <style>
+    :root {
+      --black: #252C32; --blue: #2563EB; --green: #BFF74F; --red: #FA3B3B;
+      --gray: #6E7C87; --bg: #F6F8F9; --border: #E2E8F0;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: 'Inter', -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { display: flex; height: 100vh; color: var(--black); }
+
+    /* левая панель — редактор данных */
+    #panel {
+      width: 380px; min-width: 320px; display: flex; flex-direction: column;
+      border-right: 1px solid var(--border); background: var(--bg); padding: 14px; gap: 10px;
+    }
+    #panel h1 { font-family: 'Inter Tight', 'Inter', sans-serif; font-size: 16px; font-weight: 700; margin: 0; }
+    #panel .hint { font-size: 12px; color: var(--gray); margin: 0; }
+    #json { flex: 1; resize: none; font-family: ui-monospace, Menlo, monospace; font-size: 12px;
+            border: 1px solid var(--border); border-radius: 8px; padding: 8px; min-height: 200px; background: #fff; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    button { padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: #fff;
+             cursor: pointer; font-size: 13px; font-weight: 500; font-family: inherit; }
+    button.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+    button:hover { filter: brightness(0.97); }
+    select { padding: 7px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; font-family: inherit; background: #fff; }
+    label { font-size: 12px; color: var(--gray); }
+    #error { color: var(--red); font-size: 12px; white-space: pre-wrap; min-height: 14px; }
+    #stats { font-size: 12px; color: var(--gray); }
+
+    /* правая часть — граф */
+    #main { flex: 1; position: relative; }
+    #graph { position: absolute; inset: 0; background: #fff; }
+  </style>
+</head>
+<body>
+  <aside id="panel">
+    <h1>Граф взаимодействия компаний</h1>
+    <p class="hint">Тестовый стенд. Вставьте JSON в формате виджета и нажмите «Построить».</p>
+
+    <div class="row">
+      <label for="mode">Вес ребра:</label>
+      <select id="mode">
+        <option value="turnover">Обороты за период</option>
+        <option value="balance">Задолженность на конец</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="scale">Толщина:</label>
+      <select id="scale">
+        <option value="sqrt">√ (компромисс)</option>
+        <option value="linear">Линейно (строгая пропорция)</option>
+        <option value="log">Логарифм</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="weight">Объём по:</label>
+      <select id="weight">
+        <option value="max">max(дт, кт) — без задвоения</option>
+        <option value="sum">дт + кт</option>
+        <option value="credit">кредит (поставки)</option>
+        <option value="debit">дебет (платежи)</option>
+      </select>
+    </div>
+
+    <textarea id="json" spellcheck="false"></textarea>
+    <div id="error"></div>
+
+    <div class="row">
+      <button class="primary" id="build">Построить</button>
+      <button id="reset">Сбросить демо</button>
+      <button id="fit">По центру</button>
+    </div>
+    <div id="stats"></div>
+  </aside>
+
+  <main id="main">
+    <div id="graph"></div>
+  </main>
+
+  <script>
+    var network = null;
+    var graphEl = document.getElementById('graph');
+    var jsonEl = document.getElementById('json');
+    var errorEl = document.getElementById('error');
+    var statsEl = document.getElementById('stats');
+    var modeEl = document.getElementById('mode');
+    var scaleEl = document.getElementById('scale');
+    var weightEl = document.getElementById('weight');
+    var nodesDS = null, edgesDS = null, origEdges = {};
+
+    // строка HTML -> DOM-элемент для тултипов vis
+    function htmlTitle(html) {
+      var el = document.createElement('div');
+      el.className = 'vis-tooltip-html';
+      el.innerHTML = html;
+      return el;
+    }
+
+    // ограничение масштаба: vis нативно не умеет, ловим zoom и возвращаем в [min..max]
+    function clampZoom(net, zoom) {
+      if (!zoom) return;
+      var busy = false;                        // moveTo сам шлёт zoom — не зацикливаемся
+      net.on('zoom', function (p) {
+        if (busy) return;
+        if (p.scale < zoom.min || p.scale > zoom.max) {
+          busy = true;
+          net.moveTo({ position: net.getViewPosition(), scale: p.scale < zoom.min ? zoom.min : zoom.max });
+          busy = false;
+        }
+      });
+    }
+
+    function render(payload) {
+      errorEl.textContent = '';
+      var mode = modeEl.value;
+      var data;
+      try {
+        // переключатель масштаба перекрывает style из payload (толщина рёбер + размер узлов)
+        data = WidgetGraph.buildGraph(payload, {
+          mode: mode,
+          style: { edge: { widthScale: scaleEl.value, weightBy: weightEl.value }, node: { sizeScale: scaleEl.value } }
+        });
+      } catch (e) {
+        errorEl.textContent = 'Ошибка сборки графа: ' + e.message;
+        return;
+      }
+
+      statsEl.textContent = 'Компаний: ' + data.stats.companies + ' · связей: ' + data.stats.relations;
+
+      // vis-network рендерит title как HTML только если это DOM-элемент,
+      // а строку экранирует. Ядро отдаёт строки (для бэкенда) — здесь оборачиваем в элемент.
+      data.nodes.forEach(function (n) { if (typeof n.title === 'string') n.title = htmlTitle(n.title); });
+      data.edges.forEach(function (e) { if (typeof e.title === 'string') e.title = htmlTitle(e.title); });
+
+      nodesDS = new vis.DataSet(data.nodes);
+      edgesDS = new vis.DataSet(data.edges);
+      network = new vis.Network(graphEl, { nodes: nodesDS, edges: edgesDS }, data.options);
+      clampZoom(network, data.zoom);
+
+      // запоминаем исходные цвет/подпись рёбер, чтобы восстанавливать после фокуса
+      origEdges = {};
+      edgesDS.forEach(function (e) { origEdges[e.id] = { color: e.color, label: e.label }; });
+
+      // клик по узлу — подсветить его и связи, остальное приглушить; клик по пустому — сброс
+      network.on('click', function (p) {
+        if (p.nodes && p.nodes.length) highlightNode(p.nodes[0]);
+        else clearHighlight();
+      });
+    }
+
+    // фокус на узле: он и соседи яркие, остальные приглушены
+    function highlightNode(id) {
+      var conn = network.getConnectedNodes(id); conn.push(id);
+      var nodeOn = {}; conn.forEach(function (n) { nodeOn[n] = true; });
+      var edgeOn = {}; network.getConnectedEdges(id).forEach(function (e) { edgeOn[e] = true; });
+
+      nodesDS.update(nodesDS.map(function (n) { return { id: n.id, opacity: nodeOn[n.id] ? 1 : 0.12 }; }));
+      edgesDS.update(edgesDS.map(function (e) {
+        return edgeOn[e.id]
+          ? { id: e.id, color: origEdges[e.id].color, label: origEdges[e.id].label }
+          : { id: e.id, color: { color: '#E2E8F0', opacity: 0.2 }, label: '' };
+      }));
+    }
+
+    function clearHighlight() {
+      nodesDS.update(nodesDS.map(function (n) { return { id: n.id, opacity: 1 }; }));
+      edgesDS.update(edgesDS.map(function (e) { return { id: e.id, color: origEdges[e.id].color, label: origEdges[e.id].label }; }));
+    }
+
+    function buildFromTextarea() {
+      var payload;
+      try {
+        payload = JSON.parse(jsonEl.value);
+      } catch (e) {
+        errorEl.textContent = 'Невалидный JSON: ' + e.message;
+        return;
+      }
+      render(payload);
+    }
+
+    function loadDemo() {
+      jsonEl.value = JSON.stringify(window.SAMPLE, null, 2);
+      render(window.SAMPLE);
+    }
+
+    document.getElementById('build').addEventListener('click', buildFromTextarea);
+    document.getElementById('reset').addEventListener('click', loadDemo);
+    document.getElementById('fit').addEventListener('click', function () {
+      if (network) network.fit({ animation: true });
+    });
+    modeEl.addEventListener('change', buildFromTextarea);
+    scaleEl.addEventListener('change', buildFromTextarea);
+    weightEl.addEventListener('change', buildFromTextarea);
+
+    loadDemo();
+  </script>
+</body>
+</html>

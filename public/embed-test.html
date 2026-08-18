@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Тест встраивания — POST /render → iframe srcdoc</title>
+  <script src="./sample.js"></script>
+  <style>
+    :root {
+      --black: #252C32; --blue: #2563EB; --red: #FA3B3B;
+      --gray: #6E7C87; --bg: #F6F8F9; --border: #E2E8F0; --green: #3FA45B;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: 'Inter', -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { display: flex; height: 100vh; color: var(--black); }
+
+    /* левая панель — управление запросом к сервису */
+    #panel {
+      width: 400px; min-width: 340px; display: flex; flex-direction: column;
+      border-right: 1px solid var(--border); background: var(--bg); padding: 14px; gap: 10px; overflow: auto;
+    }
+    #panel h1 { font-size: 15px; font-weight: 700; margin: 0; }
+    #panel .hint { font-size: 12px; color: var(--gray); margin: 0; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    label { font-size: 12px; color: var(--gray); }
+    input, select { padding: 7px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; font-family: inherit; background: #fff; }
+    #url { flex: 1; min-width: 180px; font-family: ui-monospace, Menlo, monospace; }
+    #json { flex: 1; resize: none; font-family: ui-monospace, Menlo, monospace; font-size: 12px;
+            border: 1px solid var(--border); border-radius: 8px; padding: 8px; min-height: 220px; background: #fff; }
+    button { padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: #fff;
+             cursor: pointer; font-size: 13px; font-weight: 500; font-family: inherit; }
+    button.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+    button:hover { filter: brightness(0.97); }
+    #status { font-size: 12px; min-height: 14px; }
+    #status.ok { color: var(--green); }
+    #status.err { color: var(--red); white-space: pre-wrap; }
+
+    /* правая часть — встроенный виджет */
+    #main { flex: 1; position: relative; }
+    #frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+  </style>
+</head>
+<body>
+  <aside id="panel">
+    <h1>Тест встраивания виджета через сервис</h1>
+    <p class="hint">Страница шлёт <code>POST /render</code> на сервис и кладёт ответ в
+      <code>&lt;iframe srcdoc&gt;</code> — так же, как это будет делать клиент ФинИнфо.</p>
+
+    <div class="row">
+      <label for="url">Сервис:</label>
+      <input id="url" value="http://localhost:8080/render">
+    </div>
+    <div class="row">
+      <label for="mode">Вес ребра:</label>
+      <select id="mode">
+        <option value="turnover">Обороты за период</option>
+        <option value="balance">Задолженность на конец</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="scale">Толщина:</label>
+      <select id="scale">
+        <option value="sqrt">√ (компромисс)</option>
+        <option value="linear">Линейно</option>
+        <option value="log">Логарифм</option>
+      </select>
+      <label for="weight">Объём по:</label>
+      <select id="weight">
+        <option value="max">max(дт,кт)</option>
+        <option value="sum">дт+кт</option>
+        <option value="credit">кредит</option>
+        <option value="debit">дебет</option>
+      </select>
+    </div>
+
+    <textarea id="json" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="primary" id="render">Отрисовать</button>
+      <button id="reset">Сбросить демо</button>
+    </div>
+    <div id="status"></div>
+  </aside>
+
+  <main id="main">
+    <iframe id="frame" title="Виджет"></iframe>
+  </main>
+
+  <script>
+    var urlEl = document.getElementById('url');
+    var jsonEl = document.getElementById('json');
+    var modeEl = document.getElementById('mode');
+    var scaleEl = document.getElementById('scale');
+    var weightEl = document.getElementById('weight');
+    var statusEl = document.getElementById('status');
+    var frameEl = document.getElementById('frame');
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text;
+      statusEl.className = kind || '';
+    }
+
+    // собрать URL с опциями рендера (query — как переключатели стенда)
+    function renderUrl() {
+      var base = urlEl.value.replace(/\?.*$/, '');
+      var q = 'mode=' + modeEl.value + '&scale=' + scaleEl.value + '&weight=' + weightEl.value;
+      return base + '?' + q;
+    }
+
+    // POST payload -> получить HTML -> вставить в iframe через srcdoc
+    function renderNow() {
+      var payload;
+      try {
+        payload = JSON.parse(jsonEl.value);
+      } catch (e) {
+        setStatus('Невалидный JSON: ' + e.message, 'err');
+        return;
+      }
+
+      setStatus('Запрос…');
+      var t0 = Date.now();
+      fetch(renderUrl(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).then(function (res) {
+        return res.text().then(function (body) { return { res: res, body: body }; });
+      }).then(function (r) {
+        if (!r.res.ok) {
+          setStatus('HTTP ' + r.res.status + ': ' + r.body, 'err');
+          return;
+        }
+        frameEl.srcdoc = r.body;                       // ключевой момент: HTML едет в srcdoc
+        setStatus('OK · ' + (r.body.length / 1024).toFixed(0) + ' КБ · ' + (Date.now() - t0) + ' мс', 'ok');
+      }).catch(function (e) {
+        setStatus('Сеть/CORS: ' + e.message + '\n(запущен ли сервис? верен ли адрес?)', 'err');
+      });
+    }
+
+    function loadDemo() {
+      jsonEl.value = JSON.stringify(window.SAMPLE, null, 2);
+      renderNow();
+    }
+
+    document.getElementById('render').addEventListener('click', renderNow);
+    document.getElementById('reset').addEventListener('click', loadDemo);
+    modeEl.addEventListener('change', renderNow);
+    scaleEl.addEventListener('change', renderNow);
+    weightEl.addEventListener('change', renderNow);
+
+    loadDemo();
+  </script>
+</body>
+</html>

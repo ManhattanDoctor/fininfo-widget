@@ -1,0 +1,8 @@
+node_modules
+dist
+docs
+scripts
+public/big.html
+public/sample-big.js
+.git
+*.log
