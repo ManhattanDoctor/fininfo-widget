@@ -62,6 +62,12 @@ const BOOTSTRAP = `
   var edgesDS = new vis.DataSet(data.edges);
   var network = new vis.Network(document.getElementById('graph'), { nodes: nodesDS, edges: edgesDS }, data.options);
 
+  // раскладка считается один раз: физика сошлась — глушим её.
+  // Граф не пружинит, но узел можно перетащить, и он останется на новом месте.
+  if (data.freezeAfterStabilize) {
+    network.once('stabilizationIterationsDone', function () { network.setOptions({ physics: false }); });
+  }
+
   // ограничение масштаба: vis нативно не умеет, ловим zoom и возвращаем в [min..max]
   if (data.zoom) {
     var busy = false;                          // moveTo сам шлёт zoom — не зацикливаемся
@@ -115,7 +121,7 @@ const renderHtml = (payload, opts) => `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Граф взаимодействия компаний</title>
 ${visCssTag}
-<style>html,body{height:100%;margin:0;font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif}#graph{position:absolute;inset:0;background:#fff}</style>
+<style>html,body{height:100%;margin:0;font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif}#graph{position:absolute;inset:0;background:#fff}.vis-tooltip{max-width:380px;white-space:normal !important;line-height:1.45}</style>
 </head>
 <body>
 <div id="graph"></div>

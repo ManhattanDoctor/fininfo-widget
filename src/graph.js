@@ -1,8 +1,8 @@
 /*
  * Ядро виджета: превращает входной payload в структуру { nodes, edges, options } для vis-network.
- * Чистая функция без зависимостей — переедет в backend как есть.
+ * Чистая функция без зависимостей — один и тот же код работает в браузере и на сервере.
  *
- * Формат входа (общий граф):
+ * Формат входа:
  *   {
  *     companies: [ { id, name, inn, image, main } ],   // main: true — «наша» компания (одна)
  *     relations: [ { from, to,                          // связь между парой компаний
@@ -10,9 +10,10 @@
  *     style: { ... }   // НЕОБЯЗАТЕЛЬНО: переопределение стилей, мёржится с DEFAULT_STYLE
  *   }
  *
- * Семантика: rows — ОСВ со стороны `from` по контрагенту `to`.
- *   sumDtEnd - sumCtEnd > 0  =>  `to` должна `from`. Стрелка указывает на кредитора.
- *   Цвет: связи «нашей» компании — зелёный (нам должны) / красный (мы должны); остальные — серые.
+ * Семантика (ТЗ 0.3): rows — ОСВ со стороны `from` по контрагенту `to`.
+ * Цвет дуги = тип потока (синий товар / красный деньги), направление = факт движения.
+ * Между парой компаний до четырёх дуг: товар туда и обратно, деньги туда и обратно.
+ * Задолженность на общий вид не выносится — только в подсказке денежной дуги.
  */
 (function (global) {
   'use strict';
@@ -21,38 +22,35 @@
   var FONT = 'Inter, -apple-system, Segoe UI, Roboto, sans-serif';
   var DEFAULT_STYLE = {
     fontFamily: FONT,
-    main: {                                    // «наша» компания
-      borderWidth: 3,
-      border: '#2563EB',
-      background: '#E9EFFE',
-      // labelBg — сплошная плашка под подписью, чтобы имя читалось поверх рёбер/стрелок
+    main: {                                    // «наша» компания — зелёный контур и подпись
+      borderWidth: 4,
+      border: '#3FA45B',
+      background: '#FFFFFF',
+      badge: 'Ваша компания',                  // вторая строка подписи; '' — убрать
+      avatarBg: '#252C32',                     // нейтральный аватар: на нём зелёный контур читается
       font: { size: 16, color: '#252C32', bold: true, face: FONT, background: 'rgba(255,255,255,0.9)' },
     },
-    node: {                                    // прочие компании — размер пропорционален обороту
-      sizeMin: 14,
-      sizeMax: 42,
-      sizeScale: 'sqrt',                       // 'linear' | 'sqrt' | 'log'
+    node: {                                    // прочие компании — размер у всех одинаковый
+      size: 26,
       borderWidth: 2,
       border: '#D2E2FF',
       background: '#F6F8F9',
       font: { size: 14, color: '#252C32', face: FONT, background: 'rgba(255,255,255,0.9)' },
     },
     edge: {
-      incoming: '#3FA45B',                     // связь нашей компании, нам должны — зелёный
-      outgoing: '#FA3B3B',                     // связь нашей компании, мы должны — красный
-      neutral: '#AAB2BD',                      // чужие связи / закрытый счёт — серый
+      goods: '#2563EB',                        // движение товара — синий
+      money: '#FA3B3B',                        // движение денег — красный
+      width: 2,                                // одинаковая у всех дуг
       opacity: 0.9,
-      weightBy: 'max',                         // вес связи: 'max' (без задвоения) | 'sum' | 'credit' | 'debit'
-      widthMin: 1.5,
-      widthMax: 14,
-      widthScale: 'sqrt',                      // 'linear' | 'sqrt' | 'log'
+      roundnessGoods: 0.15,                    // товарные дуги ближе к прямой
+      roundnessMoney: 0.35,                    // денежные — снаружи
       font: { size: 13, color: '#252C32', strokeWidth: 4, strokeColor: '#ffffff', align: 'top', face: FONT },
       labelMode: 'short',                      // 'short' | 'full' | 'none'
     },
     physics: { gravitationalConstant: -9000, springLength: 200, springConstant: 0.03 },
     layout: {
       randomSeed: 42,                          // фикс. зерно → одинаковые данные = одинаковая раскладка
-      centerMain: true,                        // закрепить «нашу» компанию в центре (если она есть)
+      stabilizationIterations: 300,            // раскладка считается один раз и замораживается
     },
     zoom: {
       min: 0.3,                                // предел отдаления (меньше — мельче нельзя)
@@ -86,16 +84,6 @@
     return String(Math.round(n));
   }
 
-  function rowEndBalance(r) { return (Number(r.sumDtEnd) || 0) - (Number(r.sumCtEnd) || 0); }
-  // вес строки = объём связи. По умолчанию max(дт, кт) — не задваивает закрытый оборот.
-  function rowWeight(r, by) {
-    var dt = Number(r.sumDt) || 0, ct = Number(r.sumCt) || 0;
-    if (by === 'sum') return dt + ct;
-    if (by === 'credit') return ct;
-    if (by === 'debit') return dt;
-    return Math.max(dt, ct);                    // 'max' (по умолчанию)
-  }
-
   function companyLabel(c) {
     if (c && c.name) return c.name;
     var id = c && c.id ? String(c.id) : '';
@@ -119,13 +107,16 @@
     var ini = words.slice(0, 2).map(function (w) { return w.charAt(0); }).join('');
     return (ini || String(name).charAt(0) || '?').toUpperCase();
   }
+  // зелёный сектор оттенков зарезервирован за «нашей» компанией — аватары контрагентов из него уводим
   function colorFromString(s) {
     var h = 0; s = String(s || '');
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    return 'hsl(' + (h % 360) + ', 52%, 52%)';
+    var hue = h % 360;
+    if (hue >= 70 && hue <= 185) hue = (hue + 150) % 360;
+    return 'hsl(' + hue + ', 52%, 52%)';
   }
-  function initialsAvatar(name) {
-    var t = initials(name), bg = colorFromString(name), fs = t.length > 2 ? 26 : 34;
+  function initialsAvatar(name, bgOverride) {
+    var t = initials(name), bg = bgOverride || colorFromString(name), fs = t.length > 2 ? 26 : 34;
     var svg =
       '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">' +
       '<rect width="80" height="80" rx="40" fill="' + bg + '"/>' +
@@ -134,129 +125,167 @@
     return 'data:image/svg+xml,' + encodeURIComponent(svg);
   }
 
-  // ---- общий масштаб веса в диапазон [min..max] ----
-  function scaleRange(weight, maxWeight, min, max, scale) {
-    if (maxWeight <= 0) return min;
-    var t = weight / maxWeight;                          // 0..1
-    scale = scale || 'sqrt';
-    if (scale === 'linear') { /* t как есть — строгая пропорция */ }
-    else if (scale === 'log') { t = Math.log10(1 + 9 * t); }
-    else { t = Math.sqrt(t); }
-    return min + (max - min) * t;
-  }
-  function scaleWidth(weight, maxWeight, e) {
-    return scaleRange(weight, maxWeight, e.widthMin, e.widthMax, e.widthScale);
+  // ================= разбор ОСВ =================
+  // Работаем только со счетами расчётов с контрагентами; всё прочее (76, 66, 58, 71) отбрасываем.
+  var ACCOUNTS = { '60': 1, '62': 1 };
+
+  function num(v) { return Number(v) || 0; }
+  function blank() { return { dt: 0, ct: 0, dtEnd: 0, ctEnd: 0 }; }
+  function addRow(acc, r) {
+    acc.dt += num(r.sumDt); acc.ct += num(r.sumCt);
+    acc.dtEnd += num(r.sumDtEnd); acc.ctEnd += num(r.sumCtEnd);
+    return acc;
   }
 
-  function blankCode() { return { sumDt: 0, sumCt: 0, sumDtEnd: 0, sumCtEnd: 0 }; }
+  // Авансовый субсчёт — тот, чей номер оканчивается на 2: 60.02, 62.02, а также валютные 60.22, 60.32.
+  // Всё остальное с точкой — расчёты по поставкам (60.01, 62.01, 60.21 …).
+  function isAdvance(code) {
+    var dot = String(code).indexOf('.');
+    return dot >= 0 && /2$/.test(String(code).slice(dot + 1));
+  }
 
   /**
+   * Сводит строки ОСВ к двум наборам на каждый счёт: расчёты по поставкам и авансы.
+   * Правило разбивки: если по счёту пришёл хотя бы один субсчёт — голову счёта отбрасываем,
+   * иначе она задвоит суммы своих субсчетов.
+   */
+  function splitRows(rows) {
+    var heads = {};                                    // '60' -> { hasSub, rows: [] }
+    (rows || []).forEach(function (r) {
+      var code = String(r.code == null ? '' : r.code).trim();
+      var head = code.split('.')[0];
+      if (!ACCOUNTS[head]) return;                     // прочие счета на граф не выводим
+      if (!heads[head]) heads[head] = { hasSub: false, rows: [] };
+      if (code !== head) heads[head].hasSub = true;
+      heads[head].rows.push({ code: code, head: head, row: r });
+    });
+
+    var out = {};
+    Object.keys(heads).forEach(function (head) {
+      var h = heads[head];
+      var calc = blank(), adv = blank();
+      h.rows.forEach(function (x) {
+        if (h.hasSub && x.code === head) return;       // голова счёта при наличии субсчетов — задвоение
+        addRow(isAdvance(x.code) ? adv : calc, x.row);
+      });
+      out[head] = { calc: calc, adv: adv };
+    });
+    return out;
+  }
+
+  /**
+   * Раскладывает связь на потоки. Возвращает до четырёх штук:
+   *   goods from→to (отгрузка по 62), money to→from (оплата покупателя),
+   *   goods to→from (поставка по 60), money from→to (оплата поставщику).
+   * Остатки в потоки не суммируются — они висят на денежной дуге отдельным списком долгов.
+   */
+  function relationFlows(rel) {
+    var acc = splitRows(rel.rows);
+    var a = rel.from, b = rel.to;
+
+    var flows = {
+      goodsFwd:  { kind: 'goods', from: a, to: b, turnover: 0, debts: [] },   // товар от нас к контрагенту
+      moneyBack: { kind: 'money', from: b, to: a, turnover: 0, debts: [] },   // деньги от контрагента к нам
+      goodsBack: { kind: 'goods', from: b, to: a, turnover: 0, debts: [] },   // товар от контрагента к нам
+      moneyFwd:  { kind: 'money', from: a, to: b, turnover: 0, debts: [] },   // деньги от нас к контрагенту
+    };
+
+    // ---- счёт 62: `from` продаёт, `to` покупает ----
+    if (acc['62']) {
+      var s62 = acc['62'].calc, a62 = acc['62'].adv;
+      flows.goodsFwd.turnover += s62.dt;                       // Дт 62.01 — отгрузили покупателю
+      flows.moneyBack.turnover += s62.ct;                      // Кт 62.01 — покупатель заплатил
+
+      var b62 = s62.dtEnd - s62.ctEnd;                         // свёрнутое сальдо расчётов
+      if (b62 > 0) flows.moneyBack.debts.push(debt(b62, b, 'оплата за отгрузку не поступила'));
+      if (b62 < 0) flows.moneyBack.debts.push(debt(-b62, a, 'аванс получен, отгрузки нет'));
+
+      var adv62 = a62.ctEnd - a62.dtEnd;                       // кредитовый остаток аванса = мы должны отгрузить
+      if (adv62 > 0) flows.moneyBack.debts.push(debt(adv62, a, 'аванс получен, отгрузки нет'));
+      if (adv62 < 0) flows.moneyBack.debts.push(debt(-adv62, b, 'оплата за отгрузку не поступила'));
+    }
+
+    // ---- счёт 60: `from` покупает, `to` поставляет ----
+    if (acc['60']) {
+      var s60 = acc['60'].calc, a60 = acc['60'].adv;
+      flows.goodsBack.turnover += s60.ct;                      // Кт 60.01 — поставщик поставил
+      flows.moneyFwd.turnover += s60.dt;                       // Дт 60.01 — заплатили поставщику
+
+      var b60 = s60.ctEnd - s60.dtEnd;                         // кредитовое сальдо = наш долг поставщику
+      if (b60 > 0) flows.moneyFwd.debts.push(debt(b60, a, 'оплата за поставку не прошла'));
+      if (b60 < 0) flows.moneyFwd.debts.push(debt(-b60, b, 'аванс выдан, поставки нет'));
+
+      var adv60 = a60.dtEnd - a60.ctEnd;                       // дебетовый остаток аванса = деньги ушли вперёд товара
+      if (adv60 > 0) flows.moneyFwd.debts.push(debt(adv60, b, 'аванс выдан, поставки нет'));
+      if (adv60 < 0) flows.moneyFwd.debts.push(debt(-adv60, a, 'оплата за поставку не прошла'));
+    }
+
+    // дуга рисуется, если по ней был оборот или на ней висит незакрытый расчёт
+    return [flows.goodsFwd, flows.moneyBack, flows.goodsBack, flows.moneyFwd].filter(function (f) {
+      return f.turnover > 0 || f.debts.length;
+    });
+  }
+
+  function debt(amount, debtorId, reason) {
+    return { amount: amount, debtor: debtorId, reason: reason };
+  }
+
+  function debtsTotal(flow) {
+    return flow.debts.reduce(function (s, d) { return s + Math.abs(d.amount); }, 0);
+  }
+
+  // ================= построение графа =================
+  /**
    * @param {Object} payload  входные данные
-   * @param {Object} [opts]   { mode: 'turnover'|'balance', style: {...} }
-   * @returns {{ nodes, edges, options, stats }}
+   * @param {Object} [opts]   { flow: 'all'|'goods'|'money', mode: 'turnover'|'balance', style: {...} }
+   * @returns {{ nodes, edges, options, zoom, stats }}
    */
   function buildGraph(payload, opts) {
     opts = opts || {};
     var mode = opts.mode || 'turnover';
+    var flowFilter = opts.flow || 'all';
     var style = mergeStyle(mergeStyle(DEFAULT_STYLE, payload.style), opts.style);
 
     var companies = payload.companies || [];
     var relations = payload.relations || [];
 
-    // справочник компаний + «наша»
-    var byId = {};
-    var mainId = null;
+    var byId = {}, mainId = null;
     companies.forEach(function (c) { byId[c.id] = c; if (c.main) mainId = c.id; });
 
-    // агрегируем каждую связь (по субсчетам -> один набор)
-    var aggregated = relations.map(function (rel) {
-      var rows = rel.rows || [];
-      var turnover = 0, balance = 0, byCode = {};
-      rows.forEach(function (r) {
-        turnover += rowWeight(r, style.edge.weightBy);
-        balance += rowEndBalance(r);
-        var code = r.code || '—';
-        if (!byCode[code]) byCode[code] = blankCode();
-        ['sumDt', 'sumCt', 'sumDtEnd', 'sumCtEnd'].forEach(function (k) { byCode[code][k] += Number(r[k]) || 0; });
+    // связи -> плоский список потоков
+    var flows = [];
+    relations.forEach(function (rel) {
+      relationFlows(rel).forEach(function (f) {
+        if (flowFilter === 'goods' && f.kind !== 'goods') return;
+        if (flowFilter === 'money' && f.kind !== 'money') return;
+        flows.push(f);
       });
-      return { from: rel.from, to: rel.to, turnover: turnover, balance: balance, byCode: byCode };
     });
 
-    // вес узла = суммарный оборот всех его связей
-    var nodeTurnover = {};
-    aggregated.forEach(function (a) {
-      nodeTurnover[a.from] = (nodeTurnover[a.from] || 0) + a.turnover;
-      nodeTurnover[a.to] = (nodeTurnover[a.to] || 0) + a.turnover;
-    });
-    var maxNodeT = 0;
-    Object.keys(nodeTurnover).forEach(function (k) { if (nodeTurnover[k] > maxNodeT) maxNodeT = nodeTurnover[k]; });
-
-    // ---- узлы ----
-    var nodes = companies.map(function (c) {
-      var size = scaleRange(nodeTurnover[c.id] || 0, maxNodeT, style.node.sizeMin, style.node.sizeMax, style.node.sizeScale);
-      return makeNode(c, c.id === mainId, style, size);
-    });
-
-    // ---- рёбра ----
-    var maxWeight = 0;
-    aggregated.forEach(function (a) {
-      var w = mode === 'balance' ? Math.abs(a.balance) : a.turnover;
-      if (w > maxWeight) maxWeight = w;
-    });
-
-    var edges = aggregated.map(function (a) {
-      var weight = mode === 'balance' ? Math.abs(a.balance) : a.turnover;
-      var width = scaleWidth(weight, maxWeight, style.edge);
-
-      // направление — стрелка к кредитору
-      var fromNode, toNode, hasArrow = a.balance !== 0;
-      if (a.balance > 0) { fromNode = a.to; toNode = a.from; }       // to должник → стрелка к from
-      else { fromNode = a.from; toNode = a.to; }                     // from должник (или ноль) → стрелка к to
-
-      // цвет — только связи «нашей» компании окрашиваются
-      var color;
-      var involvesMain = mainId && (a.from === mainId || a.to === mainId);
-      if (!involvesMain || a.balance === 0) {
-        color = style.edge.neutral;
-      } else {
-        var relBalance = (a.from === mainId) ? a.balance : -a.balance; // знак относительно нашей компании
-        color = relBalance > 0 ? style.edge.incoming : style.edge.outgoing;
-      }
-
-      var labelVal = mode === 'balance' ? Math.abs(a.balance) : a.turnover;
-      var label = style.edge.labelMode === 'none' ? undefined
-        : (style.edge.labelMode === 'full' ? fmtMoney(labelVal) : fmtShort(labelVal));
-
-      return {
-        from: fromNode,
-        to: toNode,
-        width: width,
-        label: label,
-        arrows: hasArrow ? 'to' : '',
-        color: { color: color, opacity: style.edge.opacity, highlight: color },
-        font: style.edge.font,
-        title: relationTooltip(a, byId),
-        smooth: { type: 'continuous' },
-      };
-    });
+    var nodes = companies.map(function (c) { return makeNode(c, c.id === mainId, style); });
+    var edges = flows.map(function (f) { return makeEdge(f, byId, style, mode); });
 
     return {
       nodes: nodes,
       edges: edges,
       options: buildVisOptions(style),
+      // раскладка считается один раз и замораживается — слой рендера глушит физику по этому событию
+      freezeAfterStabilize: true,
       // пределы масштаба: vis нативно их не держит — слой рендера зажимает по событию zoom
       zoom: { min: style.zoom.min, max: style.zoom.max },
-      stats: { companies: nodes.length, relations: edges.length, maxWeight: maxWeight },
+      stats: { companies: nodes.length, relations: relations.length, flows: edges.length },
     };
   }
 
-  function makeNode(c, isMain, style, size) {
+  function makeNode(c, isMain, style) {
     var s = isMain ? style.main : style.node;
-    var node = {
+    var label = companyLabel(c);
+    if (isMain && s.badge) label += '\n' + s.badge;
+    return {
       id: c.id,
-      label: companyLabel(c),
-      title: nodeTooltip(c),
-      size: size,
+      label: label,
+      title: nodeTooltip(c, isMain),
+      size: style.node.size,                     // размер одинаковый у всех, оборот на него не влияет
       borderWidth: s.borderWidth,
       color: { border: s.border, background: s.background },
       font: {
@@ -264,54 +293,73 @@
         background: s.font.background, strokeWidth: s.font.strokeWidth || 0, strokeColor: s.font.strokeColor || '#ffffff',
       },
       shape: 'circularImage',
-      image: c.image || initialsAvatar(companyLabel(c)),
+      image: c.image || initialsAvatar(companyLabel(c), isMain ? s.avatarBg : null),
     };
-    // центрируем «нашу» компанию: закрепляем в начале координат, остальные раскладываются вокруг
-    if (isMain && style.layout && style.layout.centerMain !== false) {
-      node.x = 0;
-      node.y = 0;
-      node.fixed = { x: true, y: true };
-    }
-    return node;
   }
 
-  function nodeTooltip(c) {
+  function makeEdge(f, byId, style, mode) {
+    var isGoods = f.kind === 'goods';
+    var color = isGoods ? style.edge.goods : style.edge.money;
+    // у товарной дуги остатка не бывает: в режиме «остатки» она продолжает показывать оборот
+    var value = (mode === 'balance' && !isGoods) ? debtsTotal(f) : f.turnover;
+    var label = style.edge.labelMode === 'none' ? undefined
+      : (style.edge.labelMode === 'full' ? fmtMoney(value) : fmtShort(value));
+
+    return {
+      from: f.from,
+      to: f.to,
+      width: style.edge.width,
+      label: label,
+      arrows: 'to',                              // стрелка есть всегда, даже когда расчёты закрыты
+      // hover/highlight красим тем же цветом: при наведении дуга не должна терять свой тип
+      color: { color: color, opacity: style.edge.opacity, highlight: color, hover: color },
+      font: style.edge.font,
+      title: flowTooltip(f, byId),
+      // кривизна разводит до четырёх дуг между парой: товар ближе к прямой, деньги снаружи,
+      // встречные потоки уходят по разные стороны — curvedCW считается от направления линии
+      smooth: { enabled: true, type: 'curvedCW', roundness: isGoods ? style.edge.roundnessGoods : style.edge.roundnessMoney },
+    };
+  }
+
+  function nodeTooltip(c, isMain) {
     var lines = ['<b>' + esc(companyLabel(c)) + '</b>'];
     if (c.inn) lines.push('ИНН: ' + esc(c.inn));
+    if (isMain) lines.push('<i>Ваша компания</i>');
     return lines.join('<br>');
   }
 
-  function relationTooltip(a, byId) {
-    var fromC = byId[a.from] || { id: a.from };
-    var toC = byId[a.to] || { id: a.to };
-    var out = ['<b>' + esc(companyLabel(fromC)) + ' → ' + esc(companyLabel(toC)) + '</b>'];
-    out.push('Оборот всего: ' + fmtMoney(a.turnover));
-    out.push('Сальдо на конец: ' + fmtMoney(a.balance) +
-      (a.balance > 0 ? ' (' + esc(companyLabel(toC)) + ' должна ' + esc(companyLabel(fromC)) + ')'
-        : a.balance < 0 ? ' (' + esc(companyLabel(fromC)) + ' должна ' + esc(companyLabel(toC)) + ')'
-          : ' (закрыт)'));
+  function flowTooltip(f, byId) {
+    var fromC = byId[f.from] || { id: f.from };
+    var toC = byId[f.to] || { id: f.to };
+    var isGoods = f.kind === 'goods';
 
-    Object.keys(a.byCode).sort().forEach(function (code) {
-      var x = a.byCode[code];
-      out.push('<hr style="margin:5px 0;border:none;border-top:1px solid #E2E8F0">');
-      out.push('<b>Счёт ' + esc(code) + '</b>');
-      out.push(x.sumDt === x.sumCt
-        ? 'Оборот: ' + fmtMoney(x.sumDt)
-        : 'Оборот: дт ' + fmtMoney(x.sumDt) + ' / кт ' + fmtMoney(x.sumCt));
-      var bal = (Number(x.sumDtEnd) || 0) - (Number(x.sumCtEnd) || 0);
-      if (bal !== 0) {
-        out.push('Конец: ' + fmtMoney(Math.abs(bal)) +
-          (bal > 0 ? ' (' + esc(companyLabel(toC)) + ' должна)' : ' (' + esc(companyLabel(fromC)) + ' должна)'));
-      }
-    });
+    var out = ['<b>' + (isGoods ? 'Товар' : 'Деньги') + ': ' +
+      esc(companyLabel(fromC)) + ' → ' + esc(companyLabel(toC)) + '</b>'];
+    out.push('Оборот за период: ' + fmtMoney(f.turnover));
+
+    if (isGoods) return out.join('<br>');       // остатка у товара нет — весь долг на денежной дуге
+
+    out.push('<hr style="margin:5px 0;border:none;border-top:1px solid #E2E8F0">');
+    if (!f.debts.length) {
+      out.push('Расчёты закрыты: 0,00');
+    } else {
+      out.push('<b>Незакрытые расчёты</b>');
+      // долги по разным основаниям не сворачиваем — каждый своей строкой
+      f.debts.forEach(function (d) {
+        var who = byId[d.debtor] || { id: d.debtor };
+        out.push(esc(companyLabel(who)) + ' должна ' + fmtMoney(d.amount) + ' — ' + esc(d.reason));
+      });
+    }
     return out.join('<br>');
   }
 
   function buildVisOptions(style) {
     return {
       layout: { randomSeed: style.layout.randomSeed },
+      // физика работает только на первичную раскладку: посчитали — заморозили, граф не пружинит
       physics: {
-        stabilization: { iterations: 200 },
+        enabled: true,
+        stabilization: { enabled: true, iterations: style.layout.stabilizationIterations, fit: true },
         barnesHut: {
           gravitationalConstant: style.physics.gravitationalConstant,
           springLength: style.physics.springLength,
@@ -319,8 +367,8 @@
         },
       },
       nodes: { shadow: true },
-      edges: { shadow: false, smooth: { type: 'continuous' } },
-      interaction: { hover: true, tooltipDelay: 120, navigationButtons: false },
+      edges: { shadow: false },
+      interaction: { hover: true, tooltipDelay: 120, navigationButtons: false, dragNodes: true },
     };
   }
 

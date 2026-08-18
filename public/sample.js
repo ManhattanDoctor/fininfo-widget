@@ -1,15 +1,16 @@
-// Демоданные: общий многоуровневый граф (companies + relations).
-// Одна компания помечена main: true — её связи красятся, остальные серые.
+// Демоданные ТЗ 0.3: companies + relations, ОСВ приходит по всем парам.
+// Строки связи — ведомость стороны `from` по контрагенту `to`.
+// Пары подобраны так, чтобы показать все случаи разбора: встречные роли (60 и 62 сразу),
+// авансы выданные и полученные, ведомость без разбивки по субсчетам, закрытые расчёты.
 window.SAMPLE = {
   // НЕОБЯЗАТЕЛЬНО: переопределение стилей. Любое поле можно опустить — берётся дефолт ФинИнфо.
   style: {
-    main: { border: "#2563EB", background: "#E9EFFE" },
-    node: { border: "#D2E2FF", background: "#F6F8F9", sizeMin: 14, sizeMax: 42, sizeScale: "sqrt" },
+    main: { border: "#3FA45B", background: "#FFFFFF", badge: "Ваша компания", avatarBg: "#252C32" },
+    node: { border: "#D2E2FF", background: "#F6F8F9", size: 26 },
     edge: {
-      incoming: "#3FA45B",          // связь нашей компании, нам должны — зелёный
-      outgoing: "#FA3B3B",          // связь нашей компании, мы должны — красный
-      neutral: "#AAB2BD",           // чужие связи / закрытый счёт — серый
-      widthMin: 1.5, widthMax: 14, widthScale: "sqrt",
+      goods: "#2563EB",             // движение товара — синий
+      money: "#FA3B3B",             // движение денег — красный
+      width: 2,
       labelMode: "short"            // "short" | "full" | "none"
     }
   },
@@ -27,30 +28,37 @@ window.SAMPLE = {
   ],
 
   relations: [
-    // --- связи нашей компании (красятся) ---
-    { from: "main", to: "alfa", rows: [          // мы должны Альфе → красный
-      { code: "60.01", sumDt: 500000, sumCt: 800000, sumDtEnd: 0, sumCtEnd: 300000 }
-    ]},
-    { from: "main", to: "gazprom", rows: [        // Газпром должен нам → зелёный
-      { code: "60.01", sumDt: 8000000, sumCt: 7500000, sumDtEnd: 500000, sumCtEnd: 0 },
-      { code: "60.02", sumDt: 2000000, sumCt: 2000000, sumDtEnd: 0, sumCtEnd: 0 }
-    ]},
-    { from: "gamma", to: "main", rows: [          // мы должны Гамме → красный (main — должник)
-      { code: "60.01", sumDt: 800000, sumCt: 600000, sumDtEnd: 200000, sumCtEnd: 0 }
+    // встречные роли: Альфе и продаём, и у неё покупаем -> все четыре дуги
+    { from: "main", to: "alfa", rows: [
+      { code: "62.01", sumDt: 4200000, sumCt: 3900000, sumDtEnd: 300000, sumCtEnd: 0 },  // отгрузили, часть не оплачена
+      { code: "60.01", sumDt: 1500000, sumCt: 2000000, sumDtEnd: 0, sumCtEnd: 500000 },  // купили, часть не оплатили
+      { code: "60.02", sumDt: 200000, sumCt: 0, sumDtEnd: 200000, sumCtEnd: 0 }          // выдан аванс, поставки нет
     ]},
 
-    // --- чужие связи (серые, многоуровневая цепочка) ---
+    // только закупка, расчёты закрыты полностью
+    { from: "main", to: "gazprom", rows: [
+      { code: "60.01", sumDt: 8000000, sumCt: 8000000, sumDtEnd: 0, sumCtEnd: 0 }
+    ]},
+
+    // ведомость со стороны Гаммы: она поставщик, мы покупатель
+    { from: "gamma", to: "main", rows: [
+      { code: "62.01", sumDt: 950000, sumCt: 750000, sumDtEnd: 200000, sumCtEnd: 0 },    // мы не доплатили Гамме
+      { code: "62.02", sumDt: 0, sumCt: 120000, sumDtEnd: 0, sumCtEnd: 120000 }          // Гамма получила аванс, не отгрузила
+    ]},
+
+    // ведомость без разбивки по субсчетам — счёт одной строкой
     { from: "alfa", to: "beta", rows: [
-      { code: "60.01", sumDt: 1071000, sumCt: 1071000, sumDtEnd: 0, sumCtEnd: 0 }
+      { code: "60", sumDt: 1071000, sumCt: 1071000, sumDtEnd: 0, sumCtEnd: 0 }
     ]},
-    { from: "beta", to: "gamma", rows: [
-      { code: "60.01", sumDt: 300000, sumCt: 450000, sumDtEnd: 0, sumCtEnd: 150000 }
-    ]},
+
+    // связь между контрагентами, нашей компании не касается
     { from: "gazprom", to: "delta", rows: [
-      { code: "60.01", sumDt: 18976064.04, sumCt: 18976064.04, sumDtEnd: 0, sumCtEnd: 0 }
+      { code: "62.01", sumDt: 18976064.04, sumCt: 15000000, sumDtEnd: 3976064.04, sumCtEnd: 0 }
     ]},
+
     { from: "delta", to: "alfa", rows: [
-      { code: "60.02", sumDt: 250000, sumCt: 120000, sumDtEnd: 130000, sumCtEnd: 0 }
+      { code: "62.01", sumDt: 640000, sumCt: 640000, sumDtEnd: 0, sumCtEnd: 0 },
+      { code: "62.02", sumDt: 0, sumCt: 130000, sumDtEnd: 0, sumCtEnd: 130000 }
     ]}
   ]
 };

@@ -30,14 +30,13 @@ docker run -p 8080:8080 fininfo-widget-render
 
 | Параметр | Значения | По умолчанию | Смысл |
 |---|---|---|---|
-| `mode` | `turnover` \| `balance` | `turnover` | вес рёбер: обороты / задолженность |
-| `scale` | `sqrt` \| `linear` \| `log` | `sqrt` | масштаб толщины рёбер и размера узлов |
-| `weight` | `max` \| `sum` \| `credit` \| `debit` | `max` | как считать объём связи |
+| `mode` | `turnover` \| `balance` | `turnover` | подпись у дуги: оборот за период / незакрытые расчёты |
+| `flow` | `all` \| `goods` \| `money` | `all` | какие дуги показывать: все, только товар, только деньги |
 
 Ответ: `200 text/html` — готовый документ для `srcdoc`.
 
 ```bash
-curl -X POST "http://localhost:8080/render?mode=balance&scale=log" \
+curl -X POST "http://localhost:8080/render?flow=money&mode=balance" \
   -H 'Content-Type: application/json' \
   -d '{
     "companies":[

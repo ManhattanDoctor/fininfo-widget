@@ -41,6 +41,9 @@
     #error { color: var(--red); font-size: 12px; white-space: pre-wrap; min-height: 14px; }
     #stats { font-size: 12px; color: var(--gray); }
 
+    /* подсказки: длинные строки долгов переносим, иначе окно уезжает за край */
+    .vis-tooltip { max-width: 380px; white-space: normal !important; line-height: 1.45; }
+
     /* правая часть — граф */
     #main { flex: 1; position: relative; }
     #graph { position: absolute; inset: 0; background: #fff; }
@@ -51,28 +54,20 @@
     <h1>Граф взаимодействия компаний</h1>
     <p class="hint">Тестовый стенд. Вставьте JSON в формате виджета и нажмите «Построить».</p>
 
+    <!-- в продукте эти переключатели живут в панели ФинИнфо и приходят параметрами запроса -->
     <div class="row">
-      <label for="mode">Вес ребра:</label>
+      <label for="flow">Показывать:</label>
+      <select id="flow">
+        <option value="all">Всё</option>
+        <option value="goods">Движение товара</option>
+        <option value="money">Движение денег</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="mode">Подпись у дуги:</label>
       <select id="mode">
         <option value="turnover">Обороты за период</option>
-        <option value="balance">Задолженность на конец</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="scale">Толщина:</label>
-      <select id="scale">
-        <option value="sqrt">√ (компромисс)</option>
-        <option value="linear">Линейно (строгая пропорция)</option>
-        <option value="log">Логарифм</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="weight">Объём по:</label>
-      <select id="weight">
-        <option value="max">max(дт, кт) — без задвоения</option>
-        <option value="sum">дт + кт</option>
-        <option value="credit">кредит (поставки)</option>
-        <option value="debit">дебет (платежи)</option>
+        <option value="balance">Незакрытые расчёты</option>
       </select>
     </div>
 
@@ -98,8 +93,7 @@
     var errorEl = document.getElementById('error');
     var statsEl = document.getElementById('stats');
     var modeEl = document.getElementById('mode');
-    var scaleEl = document.getElementById('scale');
-    var weightEl = document.getElementById('weight');
+    var flowEl = document.getElementById('flow');
     var nodesDS = null, edgesDS = null, origEdges = {};
 
     // строка HTML -> DOM-элемент для тултипов vis
@@ -126,20 +120,16 @@
 
     function render(payload) {
       errorEl.textContent = '';
-      var mode = modeEl.value;
       var data;
       try {
-        // переключатель масштаба перекрывает style из payload (толщина рёбер + размер узлов)
-        data = WidgetGraph.buildGraph(payload, {
-          mode: mode,
-          style: { edge: { widthScale: scaleEl.value, weightBy: weightEl.value }, node: { sizeScale: scaleEl.value } }
-        });
+        data = WidgetGraph.buildGraph(payload, { mode: modeEl.value, flow: flowEl.value });
       } catch (e) {
         errorEl.textContent = 'Ошибка сборки графа: ' + e.message;
         return;
       }
 
-      statsEl.textContent = 'Компаний: ' + data.stats.companies + ' · связей: ' + data.stats.relations;
+      statsEl.textContent = 'Компаний: ' + data.stats.companies + ' · связей: ' + data.stats.relations +
+        ' · дуг: ' + data.stats.flows;
 
       // vis-network рендерит title как HTML только если это DOM-элемент,
       // а строку экранирует. Ядро отдаёт строки (для бэкенда) — здесь оборачиваем в элемент.
@@ -150,6 +140,11 @@
       edgesDS = new vis.DataSet(data.edges);
       network = new vis.Network(graphEl, { nodes: nodesDS, edges: edgesDS }, data.options);
       clampZoom(network, data.zoom);
+      // раскладка считается один раз: как только физика сошлась — глушим её.
+      // Дальше граф не пружинит, но узлы можно перетаскивать, и они остаются на новом месте.
+      if (data.freezeAfterStabilize) {
+        network.once('stabilizationIterationsDone', function () { network.setOptions({ physics: false }); });
+      }
 
       // запоминаем исходные цвет/подпись рёбер, чтобы восстанавливать после фокуса
       origEdges = {};
@@ -203,8 +198,7 @@
       if (network) network.fit({ animation: true });
     });
     modeEl.addEventListener('change', buildFromTextarea);
-    scaleEl.addEventListener('change', buildFromTextarea);
-    weightEl.addEventListener('change', buildFromTextarea);
+    flowEl.addEventListener('change', buildFromTextarea);
 
     loadDemo();
   </script>

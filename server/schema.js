@@ -1,9 +1,9 @@
 /*
  * Валидация входа сервиса рендеринга (zod) — единый источник истины по формату payload.
- * Согласовано с моделью данных ТЗ (раздел 2).
+ * Согласовано с моделью данных ТЗ 0.3 (разделы 7 и 8).
  *
  *   POST /render        тело  = payload (companies, relations, style) — формат «как есть»
- *   POST /render?...     query = опции рендера (mode, scale, weight) — как переключатели стенда
+ *   POST /render?...     query = опции рендера (flow, mode) — фильтр потоков и подпись у дуги
  */
 const { z } = require('zod');
 
@@ -39,20 +39,17 @@ const payloadSchema = z.object({
   style:     style.optional(),
 });
 
-// опции рендера из query — совпадают с переключателями стенда
+// опции рендера из query. Фильтры продукта (поиск, суммы, период) сюда не входят —
+// они живут в панели ФинИнфо и приезжают уже отфильтрованным payload.
 const optionsSchema = z.object({
-  mode:   z.enum(['turnover', 'balance']).default('turnover'),
-  scale:  z.enum(['sqrt', 'linear', 'log']).default('sqrt'),
-  weight: z.enum(['max', 'sum', 'credit', 'debit']).default('max'),
+  flow: z.enum(['all', 'goods', 'money']).default('all'),      // что показываем: всё / товар / деньги
+  mode: z.enum(['turnover', 'balance']).default('turnover'),   // какая цифра подписана у дуги
 });
 
-// query приходит строками -> opts для buildGraph (перекрывает payload.style, как в стенде)
+// query приходит строками -> opts для buildGraph
 const optionsToOpts = (query) => {
   const o = optionsSchema.parse(query || {});
-  return {
-    mode: o.mode,
-    style: { edge: { widthScale: o.scale, weightBy: o.weight }, node: { sizeScale: o.scale } },
-  };
+  return { flow: o.flow, mode: o.mode };
 };
 
 module.exports = { payloadSchema, optionsSchema, optionsToOpts };

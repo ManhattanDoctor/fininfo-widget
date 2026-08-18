@@ -51,25 +51,16 @@
       <input id="url" value="http://localhost:8080/render">
     </div>
     <div class="row">
-      <label for="mode">Вес ребра:</label>
+      <label for="flow">Показывать:</label>
+      <select id="flow">
+        <option value="all">Всё</option>
+        <option value="goods">Движение товара</option>
+        <option value="money">Движение денег</option>
+      </select>
+      <label for="mode">Подпись:</label>
       <select id="mode">
-        <option value="turnover">Обороты за период</option>
-        <option value="balance">Задолженность на конец</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="scale">Толщина:</label>
-      <select id="scale">
-        <option value="sqrt">√ (компромисс)</option>
-        <option value="linear">Линейно</option>
-        <option value="log">Логарифм</option>
-      </select>
-      <label for="weight">Объём по:</label>
-      <select id="weight">
-        <option value="max">max(дт,кт)</option>
-        <option value="sum">дт+кт</option>
-        <option value="credit">кредит</option>
-        <option value="debit">дебет</option>
+        <option value="turnover">Обороты</option>
+        <option value="balance">Незакрытые расчёты</option>
       </select>
     </div>
 
@@ -89,8 +80,7 @@
     var urlEl = document.getElementById('url');
     var jsonEl = document.getElementById('json');
     var modeEl = document.getElementById('mode');
-    var scaleEl = document.getElementById('scale');
-    var weightEl = document.getElementById('weight');
+    var flowEl = document.getElementById('flow');
     var statusEl = document.getElementById('status');
     var frameEl = document.getElementById('frame');
 
@@ -102,7 +92,7 @@
     // собрать URL с опциями рендера (query — как переключатели стенда)
     function renderUrl() {
       var base = urlEl.value.replace(/\?.*$/, '');
-      var q = 'mode=' + modeEl.value + '&scale=' + scaleEl.value + '&weight=' + weightEl.value;
+      var q = 'flow=' + flowEl.value + '&mode=' + modeEl.value;
       return base + '?' + q;
     }
 
@@ -144,8 +134,7 @@
     document.getElementById('render').addEventListener('click', renderNow);
     document.getElementById('reset').addEventListener('click', loadDemo);
     modeEl.addEventListener('change', renderNow);
-    scaleEl.addEventListener('change', renderNow);
-    weightEl.addEventListener('change', renderNow);
+    flowEl.addEventListener('change', renderNow);
 
     loadDemo();
   </script>

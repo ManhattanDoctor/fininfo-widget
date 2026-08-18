@@ -1,6 +1,6 @@
 /*
  * Backend-сервис рендеринга виджета (REST).
- *   POST /render[?mode=&scale=&weight=]   тело = payload (формат «как есть») -> HTML для <iframe srcdoc>
+ *   POST /render[?flow=&mode=]   тело = payload (формат «как есть») -> HTML для <iframe srcdoc>
  *   GET  /health                          проверка живости для оркестратора
  *
  * Конфиг через ENV: PORT (8080), BODY_LIMIT (5mb), CORS_ORIGIN (*),
