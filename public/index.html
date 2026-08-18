@@ -129,7 +129,8 @@
       }
 
       statsEl.textContent = 'Компаний: ' + data.stats.companies + ' · связей: ' + data.stats.relations +
-        ' · дуг: ' + data.stats.flows;
+        ' · дуг: ' + data.stats.flows +
+        (data.stats.skipped ? ' · пропущено связей: ' + data.stats.skipped : '');
 
       // vis-network рендерит title как HTML только если это DOM-элемент,
       // а строку экранирует. Ядро отдаёт строки (для бэкенда) — здесь оборачиваем в элемент.

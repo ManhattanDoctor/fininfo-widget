@@ -106,6 +106,11 @@ const BOOTSTRAP = `
   network.on('click', function (p) {
     if (p.nodes && p.nodes.length) highlightNode(p.nodes[0]); else clearHighlight();
   });
+
+  // вписать граф в область: снаружи виджета этого не вызвать, поэтому кнопка своя
+  document.getElementById('fit').addEventListener('click', function () {
+    network.fit({ animation: true });
+  });
 })();
 `;
 
@@ -121,10 +126,11 @@ const renderHtml = (payload, opts) => `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Граф взаимодействия компаний</title>
 ${visCssTag}
-<style>html,body{height:100%;margin:0;font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif}#graph{position:absolute;inset:0;background:#fff}.vis-tooltip{max-width:380px;white-space:normal !important;line-height:1.45}</style>
+<style>html,body{height:100%;margin:0;font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif}#graph{position:absolute;inset:0;background:#fff}.vis-tooltip{max-width:380px;white-space:normal !important;line-height:1.45}#fit{position:absolute;right:12px;bottom:12px;z-index:2;padding:7px 12px;border:1px solid #E2E8F0;border-radius:8px;background:#fff;color:#252C32;font:500 13px/1 inherit;font-family:inherit;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.08)}#fit:hover{background:#F6F8F9}</style>
 </head>
 <body>
 <div id="graph"></div>
+<button id="fit" type="button">По центру</button>
 ${visJsTag}
 <script>${safeInline(GRAPH_JS)}</script>
 <script>window.__PAYLOAD__=${safeJson(payload)};window.__OPTS__=${safeJson(opts || {})};</script>

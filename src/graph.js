@@ -252,9 +252,11 @@
     var byId = {}, mainId = null;
     companies.forEach(function (c) { byId[c.id] = c; if (c.main) mainId = c.id; });
 
-    // связи -> плоский список потоков
-    var flows = [];
+    // связи -> плоский список потоков.
+    // Связь на компанию, которой нет в списке, пропускаем: дуга на несуществующий узел роняет vis.
+    var flows = [], skipped = 0;
     relations.forEach(function (rel) {
+      if (!byId[rel.from] || !byId[rel.to]) { skipped++; return; }
       relationFlows(rel).forEach(function (f) {
         if (flowFilter === 'goods' && f.kind !== 'goods') return;
         if (flowFilter === 'money' && f.kind !== 'money') return;
@@ -273,7 +275,7 @@
       freezeAfterStabilize: true,
       // пределы масштаба: vis нативно их не держит — слой рендера зажимает по событию zoom
       zoom: { min: style.zoom.min, max: style.zoom.max },
-      stats: { companies: nodes.length, relations: relations.length, flows: edges.length },
+      stats: { companies: nodes.length, relations: relations.length, flows: edges.length, skipped: skipped },
     };
   }
 
