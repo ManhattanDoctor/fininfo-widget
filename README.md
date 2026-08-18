@@ -1,0 +1,1 @@
+# fininfo-widget
