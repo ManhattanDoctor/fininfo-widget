@@ -42,8 +42,9 @@
       money: '#FA3B3B',                        // движение денег — красный
       width: 2,                                // одинаковая у всех дуг
       opacity: 0.9,
-      roundnessGoods: 0.15,                    // товарные дуги ближе к прямой
-      roundnessMoney: 0.35,                    // денежные — снаружи
+      roundnessSingle: 0.2,                    // дуга одна в своём направлении — изгиб общий для товара и денег
+      roundnessGoods: 0.15,                    // товар и деньги идут в одну сторону: товарная дуга ближе к прямой
+      roundnessMoney: 0.35,                    // а денежная — снаружи
       font: { size: 13, color: '#252C32', strokeWidth: 4, strokeColor: '#ffffff', align: 'top', face: FONT },
       labelMode: 'short',                      // 'short' | 'full' | 'none'
     },
@@ -123,6 +124,59 @@
       '<text x="40" y="40" dy="0.35em" text-anchor="middle" font-family="-apple-system,Segoe UI,Roboto,sans-serif" ' +
       'font-size="' + fs + '" font-weight="600" fill="#ffffff">' + t + '</text></svg>';
     return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  }
+
+  // ---- приведение логотипа к квадрату ----
+  // vis у shape:'circularImage' рисует кружок радиусом size, а границу узла — точку, куда
+  // ставится наконечник дуги, — считает как size * пропорции картинки. У широкого логотипа
+  // наконечник повисает в пустоте на полпути к узлу, а сам логотип обрезается кружком.
+  // Поэтому внешние картинки заранее вписываем в квадрат; делает это слой рендера в браузере.
+  var AVATAR_PX = 80;
+
+  // вписываем по диагонали, а не по стороне: vis клипует картинку кружком, углы квадрата срезало бы
+  function drawInSquare(img) {
+    var c = document.createElement('canvas');
+    c.width = c.height = AVATAR_PX;
+    var k = AVATAR_PX * 0.94 / Math.sqrt(img.width * img.width + img.height * img.height);
+    var w = img.width * k, h = img.height * k;
+    c.getContext('2d').drawImage(img, (AVATAR_PX - w) / 2, (AVATAR_PX - h) / 2, w, h);
+    return c.toDataURL('image/png');
+  }
+
+  /**
+   * Приводит логотипы узлов к квадрату 80x80. Асинхронно: слой рендера строит граф сразу,
+   * а патч применяет по готовности — nodesDS.update(patch).
+   * @param {Array} nodes    узлы из buildGraph
+   * @param {Function} done  получает массив { id, image }: что обновить (пустой — обновлять нечего)
+   */
+  function squareImages(nodes, done) {
+    // ядро работает и на сервере: canvas там нет, да и незачем — картинки грузит клиент
+    if (typeof document === 'undefined' || typeof Image === 'undefined') return done([]);
+
+    var targets = nodes.filter(function (n) { return n.fallbackImage; });   // только заданные извне
+    if (!targets.length) return done([]);
+
+    var patch = [], left = targets.length;
+    function step() { if (--left === 0) done(patch); }
+    function fallback(n) { patch.push({ id: n.id, image: n.fallbackImage }); step(); }
+
+    targets.forEach(function (n) {
+      // первый заход без crossOrigin: квадратную картинку трогать не нужно, а CORS у хоста может и не быть
+      var probe = new Image();
+      probe.onload = function () {
+        if (Math.abs(probe.width - probe.height) <= probe.width * 0.02) return step();
+        var img = new Image();
+        img.crossOrigin = 'anonymous';        // без этого canvas «пачкается» и toDataURL кидает
+        img.onload = function () {
+          try { patch.push({ id: n.id, image: drawInSquare(img) }); step(); }
+          catch (e) { fallback(n); }          // чужой хост без CORS: логотип не вытащить
+        };
+        img.onerror = function () { fallback(n); };
+        img.src = n.image;
+      };
+      probe.onerror = function () { fallback(n); };
+      probe.src = n.image;
+    });
   }
 
   // ================= разбор ОСВ =================
@@ -234,6 +288,33 @@
     return flow.debts.reduce(function (s, d) { return s + Math.abs(d.amount); }, 0);
   }
 
+  // ================= раскладка дуг =================
+  // Изгиб нужен только чтобы развести дуги, лежащие друг на друге, а это лишь сонаправленные:
+  // встречные потоки curvedCW и так уводит по разные стороны прямой. Поэтому одиночной в своём
+  // направлении дуге даём общий изгиб, а пары (товар и деньги в одну сторону) разводим.
+  function assignRoundness(flows, style) {
+    var e = style.edge, step = e.roundnessMoney - e.roundnessGoods;
+
+    var dirs = {};
+    flows.forEach(function (f) {
+      var k = f.from + '>' + f.to;
+      (dirs[k] || (dirs[k] = [])).push(f);
+    });
+
+    Object.keys(dirs).forEach(function (group) {
+      var g = dirs[group];
+      if (g.length === 1) { g[0].roundness = e.roundnessSingle; return; }
+      // товар ближе к прямой, деньги снаружи; если на пару пришло несколько связей и дуг одного
+      // типа больше одной — уводим их дальше тем же шагом, чтобы опять не легли друг на друга
+      var seen = {};
+      g.forEach(function (f) {
+        var base = f.kind === 'goods' ? e.roundnessGoods : e.roundnessMoney;
+        f.roundness = base + (seen[f.kind] || 0) * step;
+        seen[f.kind] = (seen[f.kind] || 0) + 1;
+      });
+    });
+  }
+
   // ================= построение графа =================
   /**
    * @param {Object} payload  входные данные
@@ -264,6 +345,8 @@
       });
     });
 
+    assignRoundness(flows, style);             // изгиб зависит от соседей по направлению, а не от типа дуги
+
     var nodes = companies.map(function (c) { return makeNode(c, c.id === mainId, style); });
     var edges = flows.map(function (f) { return makeEdge(f, byId, style, mode); });
 
@@ -283,7 +366,8 @@
     var s = isMain ? style.main : style.node;
     var label = companyLabel(c);
     if (isMain && s.badge) label += '\n' + s.badge;
-    return {
+    var avatar = initialsAvatar(companyLabel(c), isMain ? s.avatarBg : null);
+    var node = {
       id: c.id,
       label: label,
       title: nodeTooltip(c, isMain),
@@ -295,8 +379,12 @@
         background: s.font.background, strokeWidth: s.font.strokeWidth || 0, strokeColor: s.font.strokeColor || '#ffffff',
       },
       shape: 'circularImage',
-      image: c.image || initialsAvatar(companyLabel(c), isMain ? s.avatarBg : null),
+      image: c.image || avatar,
     };
+    // логотип приходит любых пропорций: слой рендера впишет его в квадрат (см. squareImages),
+    // а если картинку не достать — откатится на аватар из инициалов
+    if (c.image) node.fallbackImage = avatar;
+    return node;
   }
 
   function makeEdge(f, byId, style, mode) {
@@ -317,9 +405,9 @@
       color: { color: color, opacity: style.edge.opacity, highlight: color, hover: color },
       font: style.edge.font,
       title: flowTooltip(f, byId),
-      // кривизна разводит до четырёх дуг между парой: товар ближе к прямой, деньги снаружи,
-      // встречные потоки уходят по разные стороны — curvedCW считается от направления линии
-      smooth: { enabled: true, type: 'curvedCW', roundness: isGoods ? style.edge.roundnessGoods : style.edge.roundnessMoney },
+      // кривизна разводит до четырёх дуг между парой: встречные потоки уходят по разные стороны
+      // (curvedCW считается от направления линии), сонаправленные — разной высотой дуги (assignRoundness)
+      smooth: { enabled: true, type: 'curvedCW', roundness: f.roundness },
     };
   }
 
@@ -374,7 +462,7 @@
     };
   }
 
-  var api = { buildGraph: buildGraph, fmtMoney: fmtMoney, fmtShort: fmtShort, DEFAULT_STYLE: DEFAULT_STYLE };
+  var api = { buildGraph: buildGraph, squareImages: squareImages, fmtMoney: fmtMoney, fmtShort: fmtShort, DEFAULT_STYLE: DEFAULT_STYLE };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.WidgetGraph = api;

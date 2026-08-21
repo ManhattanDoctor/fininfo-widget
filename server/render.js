@@ -62,6 +62,10 @@ const BOOTSTRAP = `
   var edgesDS = new vis.DataSet(data.edges);
   var network = new vis.Network(document.getElementById('graph'), { nodes: nodesDS, edges: edgesDS }, data.options);
 
+  // логотипы приводим к квадрату уже после отрисовки: ждать загрузки картинок незачем,
+  // а с исходными пропорциями vis ставит наконечник дуги далеко от узла
+  WidgetGraph.squareImages(data.nodes, function (patch) { if (patch.length) nodesDS.update(patch); });
+
   // раскладка считается один раз: физика сошлась — глушим её.
   // Граф не пружинит, но узел можно перетащить, и он останется на новом месте.
   if (data.freezeAfterStabilize) {

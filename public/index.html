@@ -141,6 +141,11 @@
       edgesDS = new vis.DataSet(data.edges);
       network = new vis.Network(graphEl, { nodes: nodesDS, edges: edgesDS }, data.options);
       clampZoom(network, data.zoom);
+
+      // логотипы приводим к квадрату уже после отрисовки: ждать загрузки картинок незачем,
+      // а с исходными пропорциями vis ставит наконечник дуги далеко от узла
+      var ds = nodesDS;                        // граф могут пересобрать, пока грузятся картинки
+      WidgetGraph.squareImages(data.nodes, function (patch) { if (patch.length) ds.update(patch); });
       // раскладка считается один раз: как только физика сошлась — глушим её.
       // Дальше граф не пружинит, но узлы можно перетаскивать, и они остаются на новом месте.
       if (data.freezeAfterStabilize) {

@@ -67,7 +67,7 @@ npm run build:playground        # -> dist/playground.html
 | `id` | string | да | идентификатор, на него ссылаются связи |
 | `name` | string | — | название; при отсутствии подставляется `Компания {id}` |
 | `inn` | string | — | ИНН, показывается в подсказке |
-| `image` | string | — | URL логотипа; без него рисуется аватар из инициалов названия |
+| `image` | string | — | URL логотипа; вписывается в кружок узла при любых пропорциях. Хост должен отдавать CORS (`Access-Control-Allow-Origin`), иначе вместо логотипа будет аватар из инициалов. Без `image` аватар рисуется сразу |
 | `main` | boolean | — | «наша» компания (одна на граф) |
 
 ### `relations[]`
@@ -104,6 +104,7 @@ npm run build:playground        # -> dist/playground.html
       "goods": "#2563EB",
       "money": "#FA3B3B",
       "width": 2,
+      "roundnessSingle": 0.2,
       "roundnessGoods": 0.15,
       "roundnessMoney": 0.35,
       "labelMode": "short"
